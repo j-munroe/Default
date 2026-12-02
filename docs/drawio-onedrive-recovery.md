@@ -58,6 +58,52 @@ foreach ($item in $items) {
 - Test on one file first and open it in draw.io to confirm it renders.
 - Change `Documents` if your OneDrive stores these files in a different library.
 
+## Option 2b: Save previous versions to a local folder outside OneDrive
+
+Use this option if you want the recovered files in a local directory and not restored in OneDrive. The script leaves OneDrive unchanged. It downloads the newest version of each `.drawio` file created before the cutoff and keeps the folder structure.
+
+This script is written for a macOS host running `pwsh`. It uses the same prerequisites as Option 2.
+
+```powershell
+$siteUrl = "https://YOURTENANT-my.sharepoint.com/personal/YOU_YOURTENANT_com"
+$cutoff  = Get-Date "2026-12-02 09:00"
+$dest    = "$HOME/Recovered-drawio"
+
+if ($dest -match "OneDrive") { throw "Destination is inside a OneDrive folder: $dest" }
+
+Connect-PnPOnline -Url $siteUrl -Interactive -ClientId "<your-app-client-id>"
+
+$items = Get-PnPListItem -List "Documents" -PageSize 500 -Fields "FileRef","FileLeafRef" |
+    Where-Object { $_["FileLeafRef"] -like "*.drawio" }
+
+foreach ($item in $items) {
+    $url = $item["FileRef"]
+    $good = Get-PnPFileVersion -Url $url |
+        Where-Object { $_.Created -lt $cutoff } |
+        Sort-Object Created -Descending |
+        Select-Object -First 1
+
+    if (-not $good) {
+        Write-Host "No version before cutoff for $url"
+        continue
+    }
+
+    $rel    = $url -replace "^/personal/[^/]+/Documents/", ""
+    $target = Join-Path $dest $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+
+    Write-Host "Saving version $($good.VersionLabel) of $url to $target"
+    Get-PnPFile -Url $good.Url -Path $target -AsFile -Force
+}
+```
+
+### Before running it
+
+- **Keep the destination outside OneDrive.** Run `ls ~/Library/CloudStorage` to see your OneDrive folders. If OneDrive's "Back up Desktop & Documents" option is on, do not use `~/Desktop` or `~/Documents`, because files saved there sync back to OneDrive.
+- **Test one file first.** Confirm that `Get-PnPFile` downloads from the version URL (`$good.Url`) on your tenant, then open the file in draw.io.
+- **Check the `-Path` behavior.** Run `Get-Help Get-PnPFile -Full` to confirm that with `-AsFile`, `-Path` is the full file path.
+- **Check the `Documents` library path.** The `-replace` line assumes the files are in the `Documents` library of your personal OneDrive. Change it if they are in a different library.
+
 ## Option 3: Check whether the problem is local
 
 Before choosing a fix, check whether the corruption is only in the cloud or also on your PC:
